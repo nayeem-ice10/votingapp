@@ -1,0 +1,38 @@
+{% extends 'rooms/base.html' %}
+
+{% block title %}Real-Time Voting - Home{% endblock %}
+
+{% block content %}
+<h1>🗳️ Real-Time Voting</h1>
+
+{% if error %}
+<div class="error">{{ error }}</div>
+{% endif %}
+
+<!-- Create Room Form -->
+<form method="post" action="{% url 'create_room' %}">
+    {% csrf_token %}
+    <div class="form-group">
+        <label for="host_name">Your Name (Host)</label>
+        <input type="text" id="host_name" name="host_name" placeholder="Enter your name" required>
+    </div>
+    <button type="submit">Create Room</button>
+</form>
+
+<div class="divider">— OR —</div>
+
+<!-- Join Room Form -->
+<form method="post" action="{% url 'join_room' %}">
+    {% csrf_token %}
+    <div class="form-group">
+        <label for="pin">Room PIN</label>
+        <input type="text" id="pin" name="pin" placeholder="Enter 6-digit PIN" 
+               maxlength="6" value="{{ pin|default:'' }}" required>
+    </div>
+    <div class="form-group">
+        <label for="nickname">Your Nickname</label>
+        <input type="text" id="nickname" name="nickname" placeholder="Enter nickname" required>
+    </div>
+    <button type="submit">Join Room</button>
+</form>
+{% endblock %}

@@ -1,0 +1,281 @@
+{% extends 'rooms/base.html' %}
+
+{% block title %}Room {{ room.pin }} - {{ participant.nickname }}{% endblock %}
+
+{% block content %}
+<h1>👋 {{ participant.nickname }}</h1>
+
+<div class="pin-display" style="padding: 15px;">
+    <p style="margin: 0;">Room: <strong>{{ room.pin }}</strong> | Host: <strong>{{ room.host_name }}</strong></p>
+</div>
+
+<!-- Waiting State -->
+<div id="waiting-state" style="text-align: center; margin-top: 40px;">
+    <div class="waiting-animation">⏳</div>
+    <h2>Waiting for host to start...</h2>
+    <p class="waiting-message">Get ready to vote!</p>
+</div>
+
+<!-- Voting State -->
+<div id="voting-state" style="display: none;">
+    <h2 id="question-text" style="text-align: center; margin-bottom: 30px;">Question</h2>
+    
+    <div id="vote-buttons">
+        <button class="vote-btn vote-btn-a" onclick="submitVote('A')">
+            <span class="vote-option-label" id="btn-label-a">Option A</span>
+        </button>
+        <button class="vote-btn vote-btn-b" onclick="submitVote('B')">
+            <span class="vote-option-label" id="btn-label-b">Option B</span>
+        </button>
+    </div>
+    
+    <div id="voted-message" style="display: none; text-align: center; margin-top: 30px;">
+        <div style="font-size: 48px;">✅</div>
+        <h3>Vote Submitted!</h3>
+        <p>You voted for: <strong id="my-vote-display"></strong></p>
+        <p class="waiting-message">Waiting for results...</p>
+    </div>
+</div>
+
+<!-- Results State -->
+<div id="results-state" style="display: none;">
+    <h2 style="text-align: center;">Final Results</h2>
+    <h3 id="results-question" style="text-align: center; color: #666;"></h3>
+    
+    <div class="results-container" style="margin-top: 30px;">
+        <div class="result-option">
+            <div class="result-header">
+                <span class="option-label" id="result-label-a">Option A</span>
+                <span class="vote-count" id="result-count-a">0 votes</span>
+            </div>
+            <div class="progress-bar">
+                <div class="progress-fill progress-a" id="result-progress-a" style="width: 0%"></div>
+            </div>
+        </div>
+        
+        <div class="result-option">
+            <div class="result-header">
+                <span class="option-label" id="result-label-b">Option B</span>
+                <span class="vote-count" id="result-count-b">0 votes</span>
+            </div>
+            <div class="progress-bar">
+                <div class="progress-fill progress-b" id="result-progress-b" style="width: 0%"></div>
+            </div>
+        </div>
+    </div>
+    
+    <p style="text-align: center; margin-top: 20px; color: #666;">
+        Waiting for next question...
+    </p>
+</div>
+
+<p style="margin-top: 30px; text-align: center;">
+    <strong>Connection:</strong> <span id="connection-status">Connecting...</span>
+</p>
+{% endblock %}
+
+{% block scripts %}
+<style>
+    .waiting-animation {
+        font-size: 64px;
+        animation: pulse 2s infinite;
+    }
+    
+    @keyframes pulse {
+        0%, 100% { transform: scale(1); }
+        50% { transform: scale(1.1); }
+    }
+    
+    .vote-btn {
+        width: 100%;
+        padding: 30px;
+        margin-bottom: 15px;
+        border: none;
+        border-radius: 15px;
+        font-size: 24px;
+        font-weight: bold;
+        color: white;
+        cursor: pointer;
+        transition: transform 0.2s, box-shadow 0.2s;
+    }
+    
+    .vote-btn:hover {
+        transform: scale(1.02);
+    }
+    
+    .vote-btn:active {
+        transform: scale(0.98);
+    }
+    
+    .vote-btn-a {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    }
+    
+    .vote-btn-b {
+        background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
+    }
+    
+    .vote-btn:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+        transform: none;
+    }
+    
+    .vote-option-label {
+        display: block;
+    }
+    
+    .results-container { margin-top: 20px; }
+    .result-option { margin-bottom: 20px; }
+    .result-header { display: flex; justify-content: space-between; margin-bottom: 8px; }
+    .option-label { font-weight: 600; font-size: 18px; }
+    .vote-count { color: #666; }
+    .progress-bar { height: 40px; background: #e9ecef; border-radius: 10px; overflow: hidden; }
+    .progress-fill { height: 100%; transition: width 0.5s ease; border-radius: 10px; }
+    .progress-a { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); }
+    .progress-b { background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%); }
+</style>
+
+<script>
+    const roomPin = "{{ room.pin }}";
+    const myNickname = "{{ participant.nickname }}";
+    
+    let socket;
+    let hasVoted = false;
+    let currentQuestion = {};
+    
+    // Connect WebSocket
+    const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const encodedNickname = encodeURIComponent(myNickname);
+    const wsUrl = `${wsProtocol}//${window.location.host}/ws/room/${roomPin}/?role=participant&nickname=${encodedNickname}`;
+    
+    socket = new WebSocket(wsUrl);
+    
+    socket.onopen = function(e) {
+        updateConnectionStatus(true);
+    };
+    
+    socket.onclose = function(e) {
+        updateConnectionStatus(false);
+    };
+    
+    socket.onerror = function(e) {
+        updateConnectionStatus(false);
+    };
+    
+    socket.onmessage = function(e) {
+        const data = JSON.parse(e.data);
+        console.log('Received:', data);
+        
+        switch(data.type) {
+            case 'room_state':
+                handleRoomState(data);
+                break;
+            case 'vote_started':
+                showVotingUI(data.question, data.option_a, data.option_b);
+                break;
+            case 'vote_ended':
+                showResults(data.votes_a, data.votes_b);
+                break;
+            case 'room_reset':
+                resetUI();
+                break;
+        }
+    };
+    
+    function handleRoomState(data) {
+        if (data.room.status === 'voting') {
+            showVotingUI(data.room.question, data.room.option_a, data.room.option_b);
+            
+            // Check if already voted
+            if (data.my_vote) {
+                hasVoted = true;
+                showVotedMessage(data.my_vote);
+            }
+        } else if (data.room.status === 'finished') {
+            currentQuestion = {
+                question: data.room.question,
+                option_a: data.room.option_a,
+                option_b: data.room.option_b
+            };
+            showResults(data.votes_a, data.votes_b);
+        }
+    }
+    
+    function showVotingUI(question, optionA, optionB) {
+        currentQuestion = { question, option_a: optionA, option_b: optionB };
+        hasVoted = false;
+        
+        document.getElementById('waiting-state').style.display = 'none';
+        document.getElementById('results-state').style.display = 'none';
+        document.getElementById('voting-state').style.display = 'block';
+        
+        document.getElementById('question-text').textContent = question;
+        document.getElementById('btn-label-a').textContent = optionA;
+        document.getElementById('btn-label-b').textContent = optionB;
+        
+        // Reset vote buttons
+        document.getElementById('vote-buttons').style.display = 'block';
+        document.getElementById('voted-message').style.display = 'none';
+        
+        document.querySelectorAll('.vote-btn').forEach(btn => {
+            btn.disabled = false;
+        });
+    }
+    
+    function submitVote(choice) {
+        if (hasVoted) return;
+        
+        hasVoted = true;
+        
+        socket.send(JSON.stringify({
+            type: 'submit_vote',
+            choice: choice
+        }));
+        
+        showVotedMessage(choice);
+    }
+    
+    function showVotedMessage(choice) {
+        document.getElementById('vote-buttons').style.display = 'none';
+        document.getElementById('voted-message').style.display = 'block';
+        
+        const choiceLabel = choice === 'A' ? currentQuestion.option_a : currentQuestion.option_b;
+        document.getElementById('my-vote-display').textContent = choiceLabel;
+    }
+    
+    function showResults(votesA, votesB) {
+        document.getElementById('waiting-state').style.display = 'none';
+        document.getElementById('voting-state').style.display = 'none';
+        document.getElementById('results-state').style.display = 'block';
+        
+        document.getElementById('results-question').textContent = currentQuestion.question;
+        document.getElementById('result-label-a').textContent = currentQuestion.option_a;
+        document.getElementById('result-label-b').textContent = currentQuestion.option_b;
+        
+        const total = votesA + votesB;
+        const percentA = total > 0 ? (votesA / total) * 100 : 0;
+        const percentB = total > 0 ? (votesB / total) * 100 : 0;
+        
+        document.getElementById('result-count-a').textContent = `${votesA} vote${votesA !== 1 ? 's' : ''}`;
+        document.getElementById('result-count-b').textContent = `${votesB} vote${votesB !== 1 ? 's' : ''}`;
+        document.getElementById('result-progress-a').style.width = `${percentA}%`;
+        document.getElementById('result-progress-b').style.width = `${percentB}%`;
+    }
+    
+    function resetUI() {
+        hasVoted = false;
+        currentQuestion = {};
+        
+        document.getElementById('waiting-state').style.display = 'block';
+        document.getElementById('voting-state').style.display = 'none';
+        document.getElementById('results-state').style.display = 'none';
+    }
+    
+    function updateConnectionStatus(connected) {
+        const el = document.getElementById('connection-status');
+        el.textContent = connected ? '🟢 Connected' : '🔴 Disconnected';
+        el.style.color = connected ? '#28a745' : '#dc3545';
+    }
+</script>
+{% endblock %}
